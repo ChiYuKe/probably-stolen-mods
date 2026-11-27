@@ -30,6 +30,8 @@ namespace Chemistry
         private readonly Dictionary<GameItemElement, Color> originalItemColors = new Dictionary<GameItemElement, Color>();
         private StorageFilter currentFilter;
         private bool applying;
+        private bool capturePending;
+        private bool wasDragging;
 
         // 自定义仓库给足竖向空间，靠滚动条翻页；约等于实验室容量的两倍纵深。
         private const int WarehouseSubRows = 160;
@@ -60,6 +62,17 @@ namespace Chemistry
 
         internal static LabInventoryGrid OpenGrid => active;
         internal GameInventory StorageInventoryArea => inventory;
+        internal IEnumerable<GameItem> StoredItems => StoragePages().SelectMany(area => area.childItems).Where(item => item != null);
+
+        internal bool IsStoredItem(GameItem item) => item?.parentInventory != null
+            && StoragePages().Any(area => item.parentInventory == area);
+
+        private IEnumerable<GameInventory> StoragePages()
+        {
+            if (inventory != null) yield return inventory;
+            foreach (StorageInventory warehouse in warehouseGrids)
+                if (warehouse != null) yield return warehouse;
+        }
 
         internal bool Contains(GameItem item)
         {
@@ -208,13 +221,13 @@ namespace Chemistry
             {
                 view.inventory = new StorageInventory();
                 view.inventory.mayInventoryAddItemFunc = (item, _) => view.CanReceive(item);
+                view.TrackInventoryChanges(view.inventory);
                 var content = new MachineryStack(vertical: true, gap: 2)
                     .SetAlign(MachineryStack.Align.Start)
                     .SetMainAlign(MachineryStack.Align.Start);
                 content.Add(view.BuildFilterBar());
                 view.BuildPageRow();
                 content.Add(view.pageTabs);
-                view.inventory.onSlotAddItemEndFunc += (_, _, _) => view.RefreshFilter();
                 window.Attach(content);
                 window.Validate();
                 RefiningStation.InstallFixture();
@@ -292,8 +305,9 @@ namespace Chemistry
 
         public static void CaptureAfterDrop()
         {
-            if (active != null && ItemMouseDragHandler.current?.IsDraggingItem != true)
+            if (active != null && !IsDraggingItems())
             {
+                active.capturePending = false;
                 active.CaptureInventory();
                 active.CaptureWarehouses();
             }
@@ -324,8 +338,23 @@ namespace Chemistry
             AcidStation.PositionFixture();
             NitricProduction.Update();
             IndustrialFactory.Update();
-            CaptureAfterDrop();
+            bool dragging = IsDraggingItems();
+            if (wasDragging && !dragging)
+            {
+                capturePending = true;
+            }
+            wasDragging = dragging;
+            if (capturePending && !dragging)
+            {
+                CaptureAfterDrop();
+            }
             ApplyFilterColors();
+        }
+
+        private static bool IsDraggingItems()
+        {
+            return ItemMouseDragHandler.current?.IsDraggingItem == true
+                || ItemMultiSelectHandler.current?.IsGroupDragging == true;
         }
 
         private void Position()
@@ -404,22 +433,6 @@ namespace Chemistry
             }
 
             ApplyFilterColors();
-
-            var present = new HashSet<GameItemElement>();
-            foreach (StorageInventory page in PageGrids())
-            {
-                foreach (GameItem item in page.childItems)
-                {
-                    if (item is GameItemElement element)
-                    {
-                        present.Add(element);
-                    }
-                }
-            }
-            foreach (GameItemElement element in originalItemColors.Keys.Where(item => !present.Contains(item)).ToArray())
-            {
-                originalItemColors.Remove(element);
-            }
         }
 
         /// <summary>原版在拿起、放下、合堆、重排时都会用 ToggleBackground 把物品背景
@@ -431,33 +444,101 @@ namespace Chemistry
             {
                 return;
             }
-
-            foreach (StorageInventory page in PageGrids())
+            if (currentFilter == StorageFilter.All)
             {
-                foreach (GameItem item in page.childItems)
-                {
-                    if (!(item is GameItemElement element) || element.background?.image == null)
-                    {
-                        continue;
-                    }
-                    if (!originalItemColors.TryGetValue(element, out Color original))
-                    {
-                        original = element.background.image.color;
-                        originalItemColors[element] = original;
-                    }
+                ClearFilterColors();
+                return;
+            }
 
-                    Color expected = original;
-                    if (currentFilter != StorageFilter.All && !MatchesFilter(element.identifier, currentFilter))
-                    {
-                        expected.a *= 0.2f;
-                    }
-                    Color actual = element.background.image.color;
-                    if (!Mathf.Approximately(actual.a, expected.a) || !Mathf.Approximately(actual.r, expected.r)
-                        || !Mathf.Approximately(actual.g, expected.g) || !Mathf.Approximately(actual.b, expected.b))
-                    {
-                        element.background.image.color = expected;
-                    }
+            StorageInventory page = ActiveGrid();
+            if (page == null)
+            {
+                return;
+            }
+
+            foreach (GameItem item in page.childItems)
+            {
+                if (!(item is GameItemElement element) || element.background?.image == null)
+                {
+                    continue;
                 }
+                if (!originalItemColors.TryGetValue(element, out Color original))
+                {
+                    original = element.background.image.color;
+                    originalItemColors[element] = original;
+                }
+
+                Color expected = original;
+                if (currentFilter != StorageFilter.All && !MatchesFilter(element.identifier, currentFilter))
+                {
+                    expected.a *= 0.2f;
+                }
+                Color actual = element.background.image.color;
+                if (!Mathf.Approximately(actual.a, expected.a) || !Mathf.Approximately(actual.r, expected.r)
+                    || !Mathf.Approximately(actual.g, expected.g) || !Mathf.Approximately(actual.b, expected.b))
+                {
+                    element.background.image.color = expected;
+                }
+            }
+        }
+
+        private void ClearFilterColors()
+        {
+            if (originalItemColors.Count == 0)
+            {
+                return;
+            }
+            foreach (KeyValuePair<GameItemElement, Color> entry in originalItemColors)
+            {
+                GameItemElement element = entry.Key;
+                if (element != null && element.background?.image != null)
+                {
+                    element.background.image.color = entry.Value;
+                }
+            }
+            originalItemColors.Clear();
+        }
+
+        private StorageInventory ActiveGrid()
+        {
+            if (activePage == 0)
+            {
+                return inventory;
+            }
+            int index = activePage - 1;
+            return index >= 0 && index < warehouseGrids.Count ? warehouseGrids[index] : null;
+        }
+
+        private void TrackInventoryChanges(StorageInventory grid)
+        {
+            grid.onSlotAddItemEndFunc += (_, _, _) => OnInventoryChanged();
+            grid.onSlotRemoveItemFunc += (item, _, _) =>
+            {
+                if (item is GameItemElement element)
+                {
+                    RestoreTrackedItemColor(element);
+                }
+                OnInventoryChanged();
+            };
+        }
+
+        private void RestoreTrackedItemColor(GameItemElement element)
+        {
+            if (element != null && originalItemColors.TryGetValue(element, out Color original))
+            {
+                if (element.background?.image != null)
+                {
+                    element.background.image.color = original;
+                }
+                originalItemColors.Remove(element);
+            }
+        }
+
+        private void OnInventoryChanged()
+        {
+            if (!applying)
+            {
+                capturePending = true;
             }
         }
 
@@ -548,6 +629,7 @@ namespace Chemistry
         /// 页签，随仓库增删整体重排，保证它们永远收尾；desired 为重排后选中的页。</summary>
         private void RebuildTabs(int desired)
         {
+            ClearFilterColors();
             pageTabs.Detach(inventory);
             for (int i = 0; i < warehouseGrids.Count; i++)
             {
@@ -610,8 +692,8 @@ namespace Chemistry
 
             var grid = new StorageInventory(WarehouseSubRows);
             grid.mayInventoryAddItemFunc = (item, _) => CanReceiveFree(item);
-            grid.onSlotAddItemEndFunc += (_, _, _) => RefreshFilter();
             warehouseGrids.Add(grid);
+            TrackInventoryChanges(grid);
             RestoreWarehouse(index, grid);
         }
 
@@ -636,6 +718,7 @@ namespace Chemistry
                 }
                 return;
             }
+            ClearFilterColors();
             activePage = index;
             RefreshFilter();
         }
@@ -655,6 +738,7 @@ namespace Chemistry
             {
                 return;
             }
+            ClearFilterColors();
             pageTabs.Select(page);
             activePage = page;
             RefreshFilter();
