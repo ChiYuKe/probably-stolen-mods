@@ -56,18 +56,22 @@ namespace Chemistry
                 && !ReagentBottle.IsGas(item.identifier)));
 
         /// <summary>可溶解或反应的固体：粉末、金属钠或其他化合物固体；白垩/盐在水样里保留悬浊液/盐液配方。</summary>
-        private bool IsDissolvableSolid(GameItem item) => item != null
+        private bool IsDissolvableSolid(GameItem item) => IsDissolvableSolid(item, Input);
+
+        private static bool IsDissolvableSolid(GameItem item, GameItem sample) => item != null
             && !ReagentBottle.IsLiquid(item.identifier) && !ReagentBottle.IsGas(item.identifier)
             && (AqueousReactions.IsSolidReagent(item.identifier)
                 || (AqueousReactions.IsCompound(item.identifier)
-                    && !(Input?.identifier == LabMixtureData.Water
+                    && !(sample?.identifier == LabMixtureData.Water
                         && (item.identifier == LabMixtureData.Chalk || item.identifier == LabMixtureData.Salt))));
 
         /// <summary>可并入样品的化合物液体小瓶；水样+50 mL 的油/乙醇/染料/示踪液配方优先走原路线。</summary>
-        private bool IsMergeableLiquid(GameItem item) => item != null && item.unitCount > 0
+        private bool IsMergeableLiquid(GameItem item) => IsMergeableLiquid(item, Input);
+
+        private static bool IsMergeableLiquid(GameItem item, GameItem sample) => item != null && item.unitCount > 0
             && ReagentBottle.IsLiquid(item.identifier) && ReagentBottle.SizeOf(item) != ReagentBottle.Bulk
             && AqueousReactions.IsCompound(item.identifier)
-            && !(Input?.identifier == LabMixtureData.Water && item.identifier == LabDistillationData.Ethanol
+            && !(sample?.identifier == LabMixtureData.Water && item.identifier == LabDistillationData.Ethanol
                 && item.unitCount == LabMixtureData.Portion);
 
         /// <summary>本次能倒进样品瓶的 units，受样品瓶容量限制。</summary>
@@ -103,45 +107,45 @@ namespace Chemistry
             _ => null
         };
 
-        private string MixtureBlocker()
+        private string MixtureBlocker(GameItem input, GameItem receiverItem)
         {
             if (Task == EquipmentTask.Mix)
             {
-                if (Receiver != null)
+                if (receiverItem != null)
                 {
-                    if (IsDissolvableSolid(Receiver))
+                    if (IsDissolvableSolid(receiverItem, input))
                     {
-                        if (!AqueousReactions.CanPrepare(Input))
+                        if (!AqueousReactions.CanPrepare(input))
                             return Loc.Pick("先装入水、乙酸或水溶液", "Load water, acetic acid or an aqueous solution first");
-                        if (AqueousReactions.IsSodium(Receiver.identifier) && !AqueousReactions.HasWater(Input))
+                        if (AqueousReactions.IsSodium(receiverItem.identifier) && !AqueousReactions.HasWater(input))
                             return Loc.Pick("这个样品里需要有水", "This sample must contain water");
                         return null;
                     }
-                    if (IsMergeableLiquid(Receiver))
+                    if (IsMergeableLiquid(receiverItem, input))
                     {
-                        if (!AqueousReactions.CanPrepare(Input))
+                        if (!AqueousReactions.CanPrepare(input))
                             return Loc.Pick("摇匀样品前请清空加料槽", "Clear the ingredient slot before remixing");
-                        if (PourableUnits(Input, Receiver) <= 0)
+                        if (PourableUnits(input, receiverItem) <= 0)
                             return Loc.Pick("烧杯容量已满", "The beaker is full");
                         return null;
                     }
                 }
-                if (Input.identifier == LabAnalysisData.Dye) return null;
-                if (AqueousReactions.CanPrepare(Input) && Input.identifier != Water)
-                    return Receiver == null
+                if (input.identifier == LabAnalysisData.Dye) return null;
+                if (AqueousReactions.CanPrepare(input) && input.identifier != Water)
+                    return receiverItem == null
                         ? Loc.Pick("装入固体或液体试剂", "Load a solid or liquid reagent")
                         : Loc.Pick("这瓶试剂需要水样才能配方混合", "This reagent needs a water sample to mix");
-                if (Input.identifier != Water)
-                    return Receiver == null ? null : Loc.Pick("摇匀样品前请清空加料槽", "Clear the ingredient slot before remixing");
-                if (Input.unitCount != LabMixtureData.Portion || ReagentBottle.SizeOf(Input) != LabMixtureData.SmallBottle)
+                if (input.identifier != Water)
+                    return receiverItem == null ? null : Loc.Pick("摇匀样品前请清空加料槽", "Clear the ingredient slot before remixing");
+                if (input.unitCount != LabMixtureData.Portion || ReagentBottle.SizeOf(input) != LabMixtureData.SmallBottle)
                     return Loc.Pick("小号水瓶需装 50 mL", "The small water bottle must hold 50 mL");
-                if (Receiver == null || !IsMixIngredient(Receiver))
+                if (receiverItem == null || !IsMixIngredient(receiverItem))
                     return Loc.Pick("装入第二原料：油、乙醇、示踪液或任意固体/液体试剂",
                         "Load a second ingredient — oil, ethanol, tracer or any solid/liquid reagent");
-                if (IsMixLiquid(Receiver.identifier) && Receiver.unitCount != LabMixtureData.Portion)
+                if (IsMixLiquid(receiverItem.identifier) && receiverItem.unitCount != LabMixtureData.Portion)
                     return Loc.Pick("第二瓶液体需装 50 mL", "The second bottle must hold 50 mL");
             }
-            if (Task == EquipmentTask.SeparateLayers && !IsPortableGlass(Receiver))
+            if (Task == EquipmentTask.SeparateLayers && !IsPortableGlass(receiverItem))
             {
                 return Loc.Pick("装入空玻璃试剂瓶收集上层", "Load an empty glass bottle for the upper layer");
             }

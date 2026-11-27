@@ -39,28 +39,29 @@ namespace Chemistry
             return (vacuum ? Loc.Pick("减压", "Vacuum") : Loc.Pick("常压", "Atmospheric")) + $" · {degrees} °C";
         }
 
-        private string DistillationBlocker()
+        private string DistillationBlocker() => DistillationBlocker(Input, Receiver, level, selectedRecoveryTarget);
+
+        private string DistillationBlocker(GameItem input, GameItem bottle, int recipeLevel, string recoveryTarget)
         {
-            if (IsDirectRecovery(Input) && DirectRecoverySample(Input) is SampleDef sample)
+            if (IsDirectRecovery(input) && DirectRecoverySample(input) is SampleDef sample)
             {
                 string[] targets = RecoveryTargets(sample);
                 if (targets.Length == 0)
                     return Loc.Pick("该样品的可回收成分需要酸浸；请在提炼反应台按配方装料。",
                         "This sample needs acid leaching. Load the recipe at the refining station.");
-                if (!targets.Contains(selectedRecoveryTarget)) selectedRecoveryTarget = targets[0];
-                var component = Array.Find(sample.Components, part => part.Symbol == selectedRecoveryTarget);
+                if (!targets.Contains(recoveryTarget)) recoveryTarget = targets[0];
+                var component = Array.Find(sample.Components, part => part.Symbol == recoveryTarget);
                 int needed = LabRefining.SamplesPerProduct(component.Percent);
-                int available = feed.childItems.Where(item => item.identifier == sample.DetectedId).Sum(item => item.unitCount);
+                int available = input?.identifier == sample.DetectedId ? input.unitCount : 0;
                 return available >= needed ? null
                     : Loc.Pick($"需要已检测样品 ×{needed}；当前有 {available}。", $"Load {needed} analyzed samples; {available} available.");
             }
-            if (AqueousReactions.CanRecoverWater(Input)) return WaterRecoveryBlocker();
-            string reason = LabDistillationData.Blocker(Input.identifier, level);
+            if (AqueousReactions.CanRecoverWater(input)) return WaterRecoveryBlocker(input, bottle);
+            string reason = LabDistillationData.Blocker(input.identifier, recipeLevel);
             if (reason != null) return reason;
-            GameItem bottle = Receiver;
             if (!IsPortableGlass(bottle) || bottle.unitCount != 1)
                 return Loc.Pick("装入 1 个空玻璃试剂瓶", "Load one empty glass reagent bottle");
-            var batch = LabDistillationData.Products(Input.identifier, level);
+            var batch = LabDistillationData.Products(input.identifier, recipeLevel);
             return ReagentBottle.CapacityFor(bottle) < batch.Units
                 ? Loc.Pick("接收瓶至少需要 ", "Receiver needs at least ") + Volume(batch.Units) : null;
         }
@@ -135,21 +136,24 @@ namespace Chemistry
                 $"Consumed {needed} analyzed samples and recovered {SampleTable.ElementName(component.Symbol)} ×1.");
         }
 
-        private string WaterRecoveryBlocker()
+        private string WaterRecoveryBlocker(GameItem input, GameItem bottle)
         {
-            if (ReagentBottle.SizeOf(Input) == ReagentBottle.Bulk)
+            if (ReagentBottle.SizeOf(input) == ReagentBottle.Bulk)
                 return Loc.Pick("先从大液桶分装到试剂瓶", "Transfer some solution from the bulk drum to a reagent bottle first");
-            if (AqueousReactions.NeedsPhaseCollection(AqueousReactions.Read(Input, Input.unitCount)))
+            if (AqueousReactions.NeedsPhaseCollection(AqueousReactions.Read(input, input.unitCount)))
                 return Loc.Pick("请先收集气体或过滤沉淀", "Collect the gas or filter the sediment first");
-            if (!IsPortableGlass(Receiver) || Receiver.unitCount != 1)
+            if (!IsPortableGlass(bottle) || bottle.unitCount != 1)
                 return Loc.Pick("装入空玻璃瓶接回冷凝水", "Load an empty glass bottle for the condensate");
-            return PlanWaterRecovery(Input).Water > 0 ? null
+            return PlanWaterRecovery(input, bottle).Water > 0 ? null
                 : Loc.Pick("只剩少量浓缩液，无法再分离一格水", "Only a little concentrate remains. There is not enough water for another portion.");
         }
 
         private (int Water, int Remaining, string Solid, int SolidUnits) PlanWaterRecovery(GameItem sample) =>
-            AqueousReactions.PlanWaterRecovery(AqueousReactions.Read(sample, sample.unitCount), sample.unitCount,
-                ReagentBottle.CapacityFor(Receiver));
+            PlanWaterRecovery(sample, Receiver);
+
+        private static (int Water, int Remaining, string Solid, int SolidUnits) PlanWaterRecovery(GameItem sample,
+            GameItem bottle) => AqueousReactions.PlanWaterRecovery(AqueousReactions.Read(sample, sample.unitCount), sample.unitCount,
+                ReagentBottle.CapacityFor(bottle));
 
         private static string WaterRecoverySummary(int units, string solid) =>
             Loc.Pick("冷凝水 ", "Condensed water ") + Volume(units) + " · "

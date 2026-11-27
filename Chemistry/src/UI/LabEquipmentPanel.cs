@@ -25,6 +25,8 @@ namespace Chemistry
         private SpectrometerPreview scanPreview;
         private InstrumentAnimPreview preview;
         private MachineryButton start;
+        private string startLabel;
+        private float nextIdleRefresh;
         private MachineryButton previous;
         private MachineryButton next;
         private MachineryButton recoveryTarget;
@@ -73,7 +75,8 @@ namespace Chemistry
         private int SelectedUnits => equipment.Key == "pipette" ? level : level * 2;
         private (GameItem, int, GameItem, int) CurrentLoad =>
             (Input, Input?.unitCount ?? 0, Receiver, Receiver?.unitCount ?? 0);
-        private static bool Dragging => ItemMouseDragHandler.current?.IsDraggingItem == true;
+        private static bool Dragging => ItemMouseDragHandler.current?.IsDraggingItem == true
+            || ItemMultiSelectHandler.current?.IsGroupDragging == true;
 
         internal static void Attach(GameItem item, LabEquipmentDef def)
         {
@@ -105,6 +108,8 @@ namespace Chemistry
             PruneStalePanels();
             LabEquipmentPanel panel = GetOrCreate(item.GetUniqueID(), def, item.name);
             if (panel == null) return;
+            foreach (LabEquipmentPanel other in LivePanels)
+                if (other != panel) other.CloseAutoRecipeWindow();
             if (!panel.running)
             {
                 panel.machine = item;
@@ -119,6 +124,7 @@ namespace Chemistry
             panel.window.FixBounds();
             panel.window.ToFront();
             panel.Refresh();
+            panel.ShowAutoRecipeWindow();
         }
 
         private static LabEquipmentPanel GetOrCreate(int id, LabEquipmentDef def, string title)
@@ -155,6 +161,7 @@ namespace Chemistry
             {
                 // 读档兜底时面板窗口可能已被场景销毁：只清还活着的物品和窗口。
                 if (!IsPanelAlive(panel)) continue;
+                panel.CloseAutoRecipeWindow();
                 panel.running = false;
                 foreach (GameInventory area in panel.Areas())
                 {
@@ -247,7 +254,8 @@ namespace Chemistry
             }
             status = new MachineryText(size: 7, uppercase: false);
             progress = new MachineryProgressBar(width: 114);
-            start = new MachineryButton(EquipmentActionLabel(), StartRun, 92, 13);
+            startLabel = EquipmentActionLabel();
+            start = new MachineryButton(startLabel, StartRun, 92, 13);
             controls.AddRange(new PixelElement[] { status, progress, start });
             BuildPeakReadout(controls);
             sections.Add(MachineHelper.Panel(Loc.Pick("配方操作", "Recipe operation"), MachineryStack.Vertical(controls.ToArray()), "control").SetMinWidth(134));
@@ -277,7 +285,8 @@ namespace Chemistry
 
         private bool CanLoad(GameInventory area, GameItem item) => !running && item != machine
             && (area.childItems.Count == 0 || item.parentInventory == area)
-            && LabInventoryGrid.OpenGrid?.CanReceive(item) == true;
+            && (LabInventoryGrid.OpenGrid?.IsStoredItem(item) == true
+                || LabInventoryGrid.OpenGrid?.CanReceive(item) == true);
 
         private bool AcceptsInput(GameItem item)
         {
@@ -351,31 +360,46 @@ namespace Chemistry
             _ => ProcessInputPrompt() ?? MixtureInputPrompt() ?? Loc.Pick("放入待检测样品", "Load a sample")
         };
 
-        private int AmountToDispense(GameItem source, GameItem target)
-        {
-            return source != null && target != null && ReagentBottle.CanReceiveLiquid(source, target)
-                ? ReagentBottle.TransferUnits(source, target, SelectedUnits) : 0;
-        }
+        private static int SelectedUnitsAt(int recipeLevel, string equipmentKey) =>
+            equipmentKey == "pipette" ? recipeLevel : recipeLevel * 2;
+
+        private int AmountToDispense(GameItem source, GameItem target) => AmountToDispense(source, target, level);
+
+        private int AmountToDispense(GameItem source, GameItem target, int recipeLevel) =>
+            source != null && target != null && ReagentBottle.CanReceiveLiquid(source, target)
+                ? ReagentBottle.TransferUnits(source, target, SelectedUnitsAt(recipeLevel, equipment.Key)) : 0;
 
         private string Blocker()
+            => BlockerFor(Input, Receiver, battery?.childItem, level, selectedRecoveryTarget);
+
+        private string BlockerFor(GameItem input, GameItem receiverItem, GameItem batteryItem, int recipeLevel,
+            string recoveryTarget)
         {
             if (machine?.parentInventory == null || LabInventoryGrid.OpenGrid == null || !GeneralHelper.IsItemEffectivelyOwned(machine))
                 return Loc.Pick("请双击实验室内的设备", "Open a device in the lab");
             if (battery != null)
             {
-                if (battery.childItem == null) return Loc.Pick("装入电池才能运行", "Insert a battery to run");
-                if (!PowerHelper.CanDrawPowerSource(battery.childItem, equipment.PowerKj))
+                if (batteryItem == null) return Loc.Pick("装入电池才能运行", "Insert a battery to run");
+                if (!PowerHelper.CanDrawPowerSource(batteryItem, equipment.PowerKj))
                     return Loc.Pick("电池电量不足", "Battery is out of power");
             }
             if (IndustrialFactory.UsesMachine(machine))
                 return Loc.Pick("请先从厂房卸下设备", "Disconnect the machine from the workshop first");
             if (output?.childItem != null || byproduct?.childItem != null) return Loc.Pick("先取出产物", "Take the output first");
-            if (feed != null && !(Task == EquipmentTask.GasCollect && Input == null)
-                && (Input == null || !AcceptsInput(Input))) return InputPrompt();
-            if (Task == EquipmentTask.Distill) return DistillationBlocker();
-            if (Task == EquipmentTask.Dispense && Input?.identifier != LabMixtureData.Brine && AmountToDispense(Input, Receiver) <= 0)
+            if (feed != null && !(Task == EquipmentTask.GasCollect && input == null)
+                && (input == null || !AcceptsInput(input))) return InputPrompt();
+            return RecipeCombinationBlocker(input, receiverItem, recipeLevel, recoveryTarget);
+        }
+
+        private string RecipeCombinationBlocker(GameItem input, GameItem receiverItem, int recipeLevel, string recoveryTarget)
+        {
+            if (Task == EquipmentTask.Distill) return DistillationBlocker(input, receiverItem, recipeLevel, recoveryTarget);
+            if (Task == EquipmentTask.Dispense && input?.identifier != LabMixtureData.Brine
+                && AmountToDispense(input, receiverItem, recipeLevel) <= 0)
                 return Loc.Pick("请装入有余量的兼容接收瓶", "Use a compatible receiver with free capacity");
-            return ProcessBlocker() ?? AnalysisBlocker() ?? MixtureBlocker();
+            return ProcessBlocker(input, receiverItem, recipeLevel)
+                ?? AnalysisBlocker(input, receiverItem, recipeLevel)
+                ?? MixtureBlocker(input, receiverItem);
         }
 
         private void ChangeLevel(int delta)
@@ -477,6 +501,7 @@ namespace Chemistry
             }
             resultLoad = CurrentLoad;
             if (window.IsVisible()) Refresh();
+            RefreshAutoRecipeWindow(force: true);
         }
 
         private string Operate(LabInventoryGrid grid, GameItem input)
@@ -546,11 +571,20 @@ namespace Chemistry
 
         private void LateUpdate()
         {
-            if (window.IsVisible() && !Dragging) Refresh();
+            if (!window.IsVisible() || Dragging) return;
+            if (running || Time.unscaledTime >= nextIdleRefresh)
+            {
+                nextIdleRefresh = Time.unscaledTime + 0.1f;
+                Refresh();
+            }
+            RefreshAutoRecipeWindow();
         }
+
+        private void OnDisable() => CloseAutoRecipeWindow();
 
         private void OnDestroy()
         {
+            CloseAutoRecipeWindow();
             reactionPreview?.Release();
             scanPreview?.Release();
             preview?.Release();
@@ -673,7 +707,12 @@ namespace Chemistry
             string ready = Task == EquipmentTask.Dispense && blocker == null && Input?.identifier != LabMixtureData.Brine
                 ? Loc.Pick("本次转移 ", "Transfer ") + Volume(AmountToDispense(input, Receiver))
                 : Task == EquipmentTask.Distill && blocker == null ? DistillationPreview() : Loc.Pick("就绪", "Ready");
-            start.SetText(IsDirectRecovery(input) ? Loc.Pick("提取产物", "Recover product") : EquipmentActionLabel());
+            string action = IsDirectRecovery(input) ? Loc.Pick("提取产物", "Recover product") : EquipmentActionLabel();
+            if (startLabel != action)
+            {
+                startLabel = action;
+                start.SetText(action);
+            }
             SetText(status, running ? phase + " " + GameTicks.Label(GameTicks.Remaining(startedAt, runTicks)) : result ?? blocker ?? ready);
             SetDisabled(start, !canStart);
             float value = running ? elapsed : result != null && result != Failed ? 1f : 0f;

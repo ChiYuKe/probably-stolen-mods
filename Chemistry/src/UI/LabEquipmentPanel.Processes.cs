@@ -79,25 +79,24 @@ namespace Chemistry
             _ => null
         };
 
-        private string ProcessBlocker()
+        private string ProcessBlocker(GameItem input, GameItem bottle, int recipeLevel)
         {
-            string id = Input?.identifier;
-            GameItem bottle = Receiver;
+            string id = input?.identifier;
             if (Task == EquipmentTask.Dispense && id == LabMixtureData.Brine &&
-                (level != 1 || !IsPortableGlass(bottle) || bottle.unitCount != 1))
+                (recipeLevel != 1 || !IsPortableGlass(bottle) || bottle.unitCount != 1))
                 return Loc.Pick("取盐液样需设为 25 mL，并装入空玻璃瓶", "Set 25 mL and load an empty glass bottle");
             if (Task == EquipmentTask.Settle && id == LabProcessData.BrineAliquot &&
-                (Input.unitCount != 2 || ReagentBottle.SizeOf(Input) != LabMixtureData.SmallBottle))
+                (input.unitCount != 2 || ReagentBottle.SizeOf(input) != LabMixtureData.SmallBottle))
                 return Loc.Pick("合并为 50 mL 后装入小号试剂瓶", "Pool 50 mL in a small reagent bottle");
             if (Task == EquipmentTask.Mix && id == LabAnalysisData.Dye)
             {
-                if (Input.unitCount != LabMixtureData.Portion) return Loc.Pick("需要小号瓶的 50 mL 示踪原液", "Use 50 mL of tracer stock in a small bottle");
+                if (input.unitCount != LabMixtureData.Portion) return Loc.Pick("需要小号瓶的 50 mL 示踪原液", "Use 50 mL of tracer stock in a small bottle");
                 if (bottle?.identifier != LabMixtureData.Oil || bottle.unitCount != LabMixtureData.Portion)
                     return Loc.Pick("再装入 50 mL 实验用油", "Add 50 mL of lab sample oil");
             }
-            if (Task == EquipmentTask.GasCollect && Input != null)
+            if (Task == EquipmentTask.GasCollect && input != null)
             {
-                if (level == 1) return Loc.Pick("集气前将排风调至 2 档或以上", "Set airflow to level 2 or higher");
+                if (recipeLevel == 1) return Loc.Pick("集气前将排风调至 2 档或以上", "Set airflow to level 2 or higher");
                 if (bottle == null || !ReagentBottle.IsGasEmpty(bottle.identifier) || bottle.unitCount != 1)
                     return Loc.Pick("装入一个空采样气瓶或钢瓶", "Load one empty gas vial or cylinder");
             }
@@ -109,7 +108,7 @@ namespace Chemistry
                 return Loc.Pick("固体封装使用小号玻璃试剂瓶", "Use a small glass bottle for solid samples");
             if (Task == EquipmentTask.Seal && LabProcessData.IsPackedSolid(id) && bottle != null)
                 return Loc.Pick("拆封前请清空接收瓶槽", "Clear the bottle slot before unsealing");
-            if (Task == EquipmentTask.AnalyzeFluid && id == LabProcessData.OilTrace && Input.unitCount != LabMixtureData.Portion)
+            if (Task == EquipmentTask.AnalyzeFluid && id == LabProcessData.OilTrace && input.unitCount != LabMixtureData.Portion)
                 return Loc.Pick("色谱分收需要 50 mL 油相", "Fraction collection requires 50 mL of extracted oil");
             return null;
         }

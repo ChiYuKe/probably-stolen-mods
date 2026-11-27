@@ -99,6 +99,8 @@ namespace Chemistry
             if (equipment == null) return Loc.Pick("没有单独的操作面板。合成配方需要这件器材时，按合成台提示放入地下实验室储物格；工具不会被合成消耗。", "It has no separate operation panel. If a recipe requires it, follow the synthesis panel and keep it in lab storage; crafting does not consume the tool.");
 
             string open = Loc.Pick("在地下实验室储物格中双击仪器打开面板。", "In the underground lab, double-click the instrument in storage to open its panel.");
+            string recipes = Loc.Pick("面板会按储物格现有物品显示可运行配方；点击“填入并运行”自动装料并启动。",
+                "The panel lists recipes available from stored items. Click Load & run to fill the slots and start.");
             string operation = equipment.Key switch
             {
                 "beaker" => Loc.Pick("将可处理的溶液放入原料槽；需要加料时，把固体或液体放入加料槽，再启动配方。", "Load a supported solution in the ingredient slot. Add a solid or liquid in the second slot when needed, then run the recipe."),
@@ -133,7 +135,7 @@ namespace Chemistry
             string power = equipment.PowerKj > 0
                 ? Loc.Get("encyclopedia_equipment_power", "耗电 {0} kJ；运行前把电池装入供能槽。", "Uses {0} kJ; insert a battery in the power slot before running.", equipment.PowerKj)
                 : "";
-            return open + operation + (power.Length == 0 ? "" : "\n" + power);
+            return open + "\n" + recipes + "\n" + operation + (power.Length == 0 ? "" : "\n" + power);
         }
 
         internal static string ProcessFlow(LabEquipmentDef equipment)

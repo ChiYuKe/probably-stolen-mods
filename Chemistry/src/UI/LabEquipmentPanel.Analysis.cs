@@ -24,22 +24,22 @@ namespace Chemistry
             sections.Add(MachineHelper.Panel(heading, receiver, "bottle"));
         }
 
-        private string AnalysisBlocker()
+        private string AnalysisBlocker(GameItem input, GameItem receiverItem, int recipeLevel)
         {
-            string id = Input?.identifier;
-            if (Task == EquipmentTask.AnalyzeAny && IsOpticalLiquid(id) && Receiver?.identifier != Water)
+            string id = input?.identifier;
+            if (Task == EquipmentTask.AnalyzeAny && IsOpticalLiquid(id) && receiverItem?.identifier != Water)
                 return Loc.Pick("空白对照槽需放一瓶水", "Load a water blank");
             if (Task == EquipmentTask.Filter && LabAnalysisData.IsDye(id))
             {
-                if (Receiver?.identifier != LabAnalysisData.Carbon)
+                if (receiverItem?.identifier != LabAnalysisData.Carbon)
                     return Loc.Pick("放入活性炭才能脱色", "Load activated carbon to remove the color");
-                if (Input.unitCount > LabMixtureData.Portion * 2 || ReagentBottle.SizeOf(Input) == ReagentBottle.Bulk)
+                if (input.unitCount > LabMixtureData.Portion * 2 || ReagentBottle.SizeOf(input) == ReagentBottle.Bulk)
                     return Loc.Pick("请先分装到小、中或大瓶，每批最多 100 mL", "Use a portable bottle with at most 100 mL");
             }
             if (Task != EquipmentTask.Titrate) return null;
-            if (Receiver?.identifier != LabAnalysisData.Titrant || Receiver.unitCount < level)
+            if (receiverItem?.identifier != LabAnalysisData.Titrant || receiverItem.unitCount < recipeLevel)
                 return Loc.Pick("标准液不足，补充试液或降低滴加量", "Not enough titrant. Refill or lower the dose.");
-            return Input.unitCount + level > ReagentBottle.CapacityFor(Input) || ReagentBottle.SizeOf(Input) == ReagentBottle.Bulk
+            return input.unitCount + recipeLevel > ReagentBottle.CapacityFor(input) || ReagentBottle.SizeOf(input) == ReagentBottle.Bulk
                 ? Loc.Pick("样品瓶容量不足，请换较大的采样瓶", "Use a larger portable sample bottle") : null;
         }
 

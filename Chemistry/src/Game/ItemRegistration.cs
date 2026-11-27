@@ -644,8 +644,8 @@ namespace Chemistry
             if (equipment != null)
             {
                 item.shortDescription += "\n"
-                    + Loc.Pick("双击打开仪器面板，按槽位放入原料与接收容器，再启动配方。",
-                        "Double-click to open the instrument panel, load ingredients and receivers into their slots, then run the recipe.");
+                    + Loc.Pick("双击查看可运行配方；选择后自动装入物品并启动，也可手动操作槽位。",
+                        "Double-click to view available recipes. Select one to auto-load and run, or use the slots manually.");
                 if (equipment.PowerKj > 0)
                     item.shortDescription += "\n" + Loc.Pick("耗电设备，需装入电池。", "Battery-powered. Insert a battery to run.");
                 LabEquipmentPanel.Attach(item, equipment);
