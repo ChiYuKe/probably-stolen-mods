@@ -20,11 +20,11 @@ namespace Chemistry
             internal readonly string RecoveryTarget;
             internal readonly string Product;
             internal readonly string ProductId;
-            internal readonly string Label;
+            internal readonly string Ingredients;
             internal readonly RecipeCategory Category;
 
             internal AutoRecipe(GameItem input, GameItem receiver, GameItem battery, int level,
-                string recoveryTarget, string product, string productId, string label, RecipeCategory category)
+                string recoveryTarget, string product, string productId, string ingredients, RecipeCategory category)
             {
                 Input = input;
                 Receiver = receiver;
@@ -33,7 +33,7 @@ namespace Chemistry
                 RecoveryTarget = recoveryTarget;
                 Product = product;
                 ProductId = productId;
-                Label = label;
+                Ingredients = ingredients;
                 Category = category;
             }
         }
@@ -41,7 +41,13 @@ namespace Chemistry
         private sealed class RecipeTile
         {
             internal CustomUIElement Button;
-            internal Image Icon;
+            internal Image InputIcon;
+            internal Image ReceiverIcon;
+            internal Image ProductIcon;
+            internal Image CategoryMark;
+            internal TMP_Text FlowArrow;
+            internal TMP_Text ProductFallback;
+            internal TMP_Text Ingredients;
             internal AutoRecipe Recipe;
         }
 
@@ -55,6 +61,7 @@ namespace Chemistry
         private const int RecipesPerPage = RecipeColumns * RecipeRows;
         private CustomUIWindow autoRecipeWindow;
         private readonly CustomUIElement[] recipeTabs = new CustomUIElement[RecipeCategories.Length];
+        private readonly Image[] recipeTabHighlights = new Image[RecipeCategories.Length];
         private readonly RecipeTile[] recipeTiles = new RecipeTile[RecipesPerPage];
         private readonly Dictionary<string, Sprite> recipeIcons = new Dictionary<string, Sprite>(StringComparer.Ordinal);
         private CustomUIElement recipeStatus;
@@ -81,6 +88,7 @@ namespace Chemistry
                 if (builder == null) return;
 
                 CustomUIWindow host = builder.Handle;
+                host.SetTitle(Loc.Pick("配方 · ", "Recipes · ") + (machine?.name ?? equipment.ActionLabel));
                 autoRecipeWindow = host;
                 builder.SetSize(520f, 475f);
                 builder.SetDraggable(true);
@@ -111,16 +119,13 @@ namespace Chemistry
             builder.BeginRow(5f, TextAnchor.MiddleLeft);
             foreach (RecipeCategory category in RecipeCategories)
             {
-                recipeTabs[(int)category] = LabUi.Button(builder, RecipeCategoryLabel(category),
+                int index = (int)category;
+                CustomUIElement tab = LabUi.Button(builder, RecipeCategoryLabel(category),
                     () => ChangeRecipeCategory(category), 74f, 30f, true, null);
+                recipeTabs[index] = tab;
+                if (tab?.Rect != null)
+                    recipeTabHighlights[index] = AddRecipeImage(tab.Rect, "SelectedTab", 37f, 26f, 58f, 2f);
             }
-            builder.End();
-
-            builder.BeginRow(5f, TextAnchor.MiddleLeft);
-            recipePrevious = LabUi.Button(builder, "‹", () => ChangeRecipePage(-1), 40f, 30f, false, Loc.Pick("上一页", "Previous page"));
-            LabUi.Label(builder, " ", null, 12f, 378f, 34f, true, ChemUi.Accent, true, TextAlignmentOptions.Center);
-            recipeStatus = builder.Last;
-            recipeNext = LabUi.Button(builder, "›", () => ChangeRecipePage(1), 40f, 30f, false, Loc.Pick("下一页", "Next page"));
             builder.End();
 
             for (int row = 0; row < RecipeRows; row++)
@@ -135,24 +140,70 @@ namespace Chemistry
                     if (tile.Button?.Rect == null) continue;
                     if (tile.Button.text != null)
                     {
-                        tile.Button.text.margin = new Vector4(4f, 0f, 4f, 4f);
+                        tile.Button.text.margin = new Vector4(7f, 0f, 7f, 22f);
+                        tile.Button.text.fontSize = 14f;
                         tile.Button.text.alignment = TextAlignmentOptions.Bottom;
                         tile.Button.text.overflowMode = TextOverflowModes.Ellipsis;
                         tile.Button.text.richText = false;
                     }
-                    var icon = new GameObject("RecipeIcon", typeof(RectTransform), typeof(Image));
-                    tile.Icon = icon.GetComponent<Image>();
-                    tile.Icon.preserveAspect = true;
-                    tile.Icon.raycastTarget = false;
-                    RectTransform rect = tile.Icon.rectTransform;
-                    rect.SetParent(tile.Button.Rect, false);
-                    rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
-                    rect.pivot = new Vector2(0.5f, 1f);
-                    rect.anchoredPosition = new Vector2(0f, -7f);
-                    rect.sizeDelta = new Vector2(38f, 38f);
+                    tile.CategoryMark = AddRecipeImage(tile.Button.Rect, "CategoryMark", 75f, 7f, 132f, 2f);
+                    tile.InputIcon = AddRecipeImage(tile.Button.Rect, "InputIcon", 24f, 23f, 23f, 23f);
+                    tile.ReceiverIcon = AddRecipeImage(tile.Button.Rect, "ReceiverIcon", 49f, 23f, 23f, 23f);
+                    Image outputWell = AddRecipeImage(tile.Button.Rect, "OutputWell", 111f, 13f, 45f, 45f);
+                    outputWell.color = new Color(0.05f, 0.05f, 0.08f, 0.65f);
+                    tile.ProductIcon = AddRecipeImage(tile.Button.Rect, "ProductIcon", 111f, 17f, 37f, 37f);
+                    tile.FlowArrow = AddRecipeTileText(tile, "FlowArrow", 75f, 25f, 20f, 20f, 14f, ChemUi.Dim);
+                    tile.ProductFallback = AddRecipeTileText(tile, "ProductFallback", 111f, 18f, 42f, 35f, 12f, ChemUi.Accent);
+                    tile.Ingredients = AddRecipeTileText(tile, "Ingredients", 75f, 82f, 134f, 16f, 10f, ChemUi.Dim);
+                    if (tile.FlowArrow != null) tile.FlowArrow.text = "→";
                 }
                 builder.End();
             }
+
+            builder.BeginRow(5f, TextAnchor.MiddleLeft);
+            recipePrevious = LabUi.Button(builder, "‹", () => ChangeRecipePage(-1), 40f, 30f, false, Loc.Pick("上一页", "Previous page"));
+            LabUi.Label(builder, " ", null, 12f, 378f, 34f, true, ChemUi.Accent, true, TextAlignmentOptions.Center);
+            recipeStatus = builder.Last;
+            recipeNext = LabUi.Button(builder, "›", () => ChangeRecipePage(1), 40f, 30f, false, Loc.Pick("下一页", "Next page"));
+            builder.End();
+        }
+
+        private static void PlaceRecipeTilePart(RectTransform rect, RectTransform parent, float x, float top, float width, float height)
+        {
+            rect.SetParent(parent, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(x, -top);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+        private static Image AddRecipeImage(RectTransform parent, string name, float x, float top, float width, float height)
+        {
+            var part = new GameObject(name, typeof(RectTransform), typeof(Image));
+            Image image = part.GetComponent<Image>();
+            image.preserveAspect = true;
+            image.raycastTarget = false;
+            PlaceRecipeTilePart(image.rectTransform, parent, x, top, width, height);
+            return image;
+        }
+
+        private static TMP_Text AddRecipeTileText(RecipeTile tile, string name, float x, float top,
+            float width, float height, float size, Color color)
+        {
+            if (tile.Button.text?.font == null) return null;
+            var part = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            TextMeshProUGUI label = part.GetComponent<TextMeshProUGUI>();
+            label.font = tile.Button.text.font;
+            label.fontSharedMaterial = tile.Button.text.fontSharedMaterial;
+            label.fontSize = size;
+            label.color = color;
+            label.alignment = TextAlignmentOptions.Center;
+            label.enableWordWrapping = false;
+            label.overflowMode = TextOverflowModes.Ellipsis;
+            label.richText = false;
+            label.raycastTarget = false;
+            PlaceRecipeTilePart(label.rectTransform, tile.Button.Rect, x, top, width, height);
+            return label;
         }
 
         private void RenderAutoRecipes(LabInventoryGrid grid)
@@ -160,9 +211,22 @@ namespace Chemistry
             if (shownRecipes?[(int)recipeCategory] == null) recipeCategory = RecipeCategory.All;
             foreach (RecipeCategory category in RecipeCategories)
             {
-                CustomUIElement tab = recipeTabs[(int)category];
-                tab?.root.SetActive(category == RecipeCategory.All || shownRecipes?[(int)category]?.Count > 0);
-                tab?.SetInteractable(category != recipeCategory);
+                int index = (int)category;
+                CustomUIElement tab = recipeTabs[index];
+                if (tab?.root == null) continue;
+                int tabCount = shownRecipes?[index]?.Count ?? 0;
+                tab.root.SetActive(category == RecipeCategory.All || tabCount > 0);
+                if (!tab.root.activeSelf) continue;
+                string label = RecipeCategoryLabel(category);
+                tab.SetText(tabCount > 0 ? label + " " + (tabCount > 99 ? "99+" : tabCount.ToString()) : label);
+                bool selected = category == recipeCategory;
+                Color accent = RecipeCategoryColor(category);
+                tab.SetTextColor(selected ? accent : ChemUi.Dim);
+                if (recipeTabHighlights[index] is Image underline)
+                {
+                    underline.enabled = selected;
+                    underline.color = accent;
+                }
             }
 
             List<AutoRecipe> recipes = shownRecipes?[(int)recipeCategory];
@@ -187,12 +251,37 @@ namespace Chemistry
                 tile.Button.root.SetActive(recipe != null);
                 if (recipe == null) continue;
 
-                tile.Button.SetText(recipe.Product + "\n" + (recipe.Input?.name ?? Loc.Pick("无需原料", "No ingredients")));
-                tile.Button.SetTooltip(recipe.Label + "\n" + Loc.Pick("点击自动装料并运行", "Click to load and run"));
-                tile.Icon.sprite = GetRecipeIcon(recipe.ProductId) ?? GetRecipeIcon(recipe.Input?.identifier);
-                tile.Icon.enabled = tile.Icon.sprite != null;
+                tile.Button.SetText(recipe.Product);
+                tile.Button.SetTooltip(recipe.Ingredients + " → " + recipe.Product + "\n"
+                    + Loc.Pick("点击自动装料并运行", "Click to load and run"));
+                if (tile.Ingredients != null) tile.Ingredients.text = recipe.Ingredients;
+                SetRecipeImage(tile.InputIcon, GetRecipeIcon(recipe.Input?.identifier));
+                SetRecipeImage(tile.ReceiverIcon, GetRecipeIcon(recipe.Receiver?.identifier));
+                SetRecipeImage(tile.ProductIcon, GetRecipeIcon(recipe.ProductId));
+                tile.CategoryMark.color = RecipeCategoryColor(recipe.Category);
+                if (tile.FlowArrow != null) tile.FlowArrow.enabled = recipe.Input != null;
+                if (tile.ProductFallback != null)
+                {
+                    tile.ProductFallback.enabled = !tile.ProductIcon.enabled;
+                    tile.ProductFallback.text = RecipeCategoryLabel(recipe.Category);
+                }
             }
         }
+
+        private static void SetRecipeImage(Image image, Sprite sprite)
+        {
+            image.sprite = sprite;
+            image.enabled = sprite != null;
+        }
+
+        private static Color RecipeCategoryColor(RecipeCategory category) => category switch
+        {
+            RecipeCategory.Liquid => new Color32(119, 196, 215, 255),
+            RecipeCategory.Solid => new Color32(224, 186, 128, 255),
+            RecipeCategory.Gas => new Color32(169, 210, 154, 255),
+            RecipeCategory.Reading => new Color32(195, 168, 220, 255),
+            _ => ChemUi.Accent
+        };
 
         private void ChangeRecipeCategory(RecipeCategory category)
         {
@@ -287,6 +376,7 @@ namespace Chemistry
             recipeCategory = RecipeCategory.All;
             recipeIcons.Clear();
             Array.Clear(recipeTabs, 0, recipeTabs.Length);
+            Array.Clear(recipeTabHighlights, 0, recipeTabHighlights.Length);
             Array.Clear(recipeTiles, 0, recipeTiles.Length);
             recipeStatus = recipePrevious = recipeNext = null;
         }
@@ -403,7 +493,7 @@ namespace Chemistry
                             }
                             if (recipeReceiver != null) ingredients += " + " + recipeReceiver.name;
                             yield return new AutoRecipe(input, recipeReceiver, power, recipeLevel, target, product,
-                                productId, ingredients + "  →  " + product, ClassifyRecipe(productId));
+                                productId, ingredients, ClassifyRecipe(productId));
                         }
                     }
                 }
