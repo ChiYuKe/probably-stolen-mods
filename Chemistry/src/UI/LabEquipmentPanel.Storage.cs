@@ -40,6 +40,16 @@ namespace Chemistry
             }
         }
 
+        internal static bool TryGetBatteryStatus(GameItem machine, out bool ready)
+        {
+            ready = false;
+            if (!Panels.TryGetValue(machine.uniqueId, out LabEquipmentPanel panel) || !IsPanelAlive(panel)
+                || panel.battery?.childItem is not GameItem installed || installed == null)
+                return false;
+            ready = PowerHelper.CanDrawPowerSource(installed, panel.equipment.PowerKj);
+            return true;
+        }
+
         internal static void CaptureSlot(List<string> records, string equipment, int machineId, int slot, GameInventory inventory)
         {
             foreach (GameItem item in inventory.childItems)

@@ -325,6 +325,9 @@ namespace Chemistry
             }
         }
 
+        private float nextEquipmentLightRefresh;
+        private StorageInventory equipmentLightPage;
+
         private void LateUpdate()
         {
             if (MapUIManager.Instance == null || MapUIManager.Instance.Current != LabLocation.Registered)
@@ -349,6 +352,20 @@ namespace Chemistry
                 CaptureAfterDrop();
             }
             ApplyFilterColors();
+            RefreshEquipmentLights();
+        }
+
+        private void RefreshEquipmentLights()
+        {
+            StorageInventory page = ActiveGrid();
+            if (page == null || (page == equipmentLightPage && Time.unscaledTime < nextEquipmentLightRefresh)) return;
+            equipmentLightPage = page;
+            nextEquipmentLightRefresh = Time.unscaledTime + 0.2f;
+            foreach (GameItem item in page.childItems)
+            {
+                if (item is GameItemElement element && element != null)
+                    EquipmentPowerLight.Refresh(element);
+            }
         }
 
         private static bool IsDraggingItems()
@@ -517,6 +534,7 @@ namespace Chemistry
                 if (item is GameItemElement element)
                 {
                     RestoreTrackedItemColor(element);
+                    EquipmentPowerLight.Hide(element);
                 }
                 OnInventoryChanged();
             };
