@@ -59,7 +59,9 @@ namespace Chemistry
         private const int RecipeColumns = 3;
         private const int RecipeRows = 3;
         private const int RecipesPerPage = RecipeColumns * RecipeRows;
-        private CustomUIWindow autoRecipeWindow;
+        private static int recipeBudgetFrame = -1;
+        private static double recipeBudgetDeadline;
+        private RecipeSection recipeSection;
         private readonly CustomUIElement[] recipeTabs = new CustomUIElement[RecipeCategories.Length];
         private readonly Image[] recipeTabHighlights = new Image[RecipeCategories.Length];
         private readonly RecipeTile[] recipeTiles = new RecipeTile[RecipesPerPage];
@@ -75,43 +77,76 @@ namespace Chemistry
         private int recipePage;
         private float nextAutoRecipeCheck;
 
-        private void ShowAutoRecipeWindow()
+        private RecipeSection BuildRecipeSection()
         {
-            CloseAutoRecipeWindow();
-            LabInventoryGrid grid = LabInventoryGrid.OpenGrid;
-            if (grid == null || CustomUIManager.Instance == null) return;
+            if (CustomUIManager.Instance == null) return null;
 
-            string id = "chemistry.equipment_recipes." + machineId;
+            RecipeSection section = null;
             try
             {
-                CustomUIBuilder builder = CustomUIManager.Window(id, Loc.Pick("可运行配方", "Available recipes"));
-                if (builder == null) return;
-
-                CustomUIWindow host = builder.Handle;
-                host.SetTitle(Loc.Pick("配方 · ", "Recipes · ") + (machine?.name ?? equipment.ActionLabel));
-                autoRecipeWindow = host;
-                builder.SetSize(520f, 475f);
-                builder.SetDraggable(true);
-                builder.SetCloseOnEscape(true);
-                builder.OnClose(() =>
-                {
-                    if (autoRecipeWindow == host)
-                    {
-                        ClearAutoRecipeState();
-                    }
-                });
-
+                section = new RecipeSection();
+                CustomUIBuilder builder = CustomUIManager.Instance.BuildInto(section.Content, useMetaPrefabs: false);
                 BuildRecipeGrid(builder);
-                RenderAutoRecipes(grid);
-                builder.Center().Show();
-                host.BringToFront();
-                nextAutoRecipeCheck = 0f;
+                RenderAutoRecipes(LabInventoryGrid.OpenGrid);
+                return recipeSection = section;
             }
             catch (Exception error)
             {
-                ChemistryMod.Log?.Warning("打开仪器配方列表失败：" + error);
-                CloseAutoRecipeWindow();
+                ChemistryMod.Log?.Warning("建立仪器配方区失败：" + error);
+                if (section != null) Destroy(section.handler.gameObject);
+                return null;
             }
+        }
+
+        private sealed class RecipeSection : PixelElement, MachineryWidget
+        {
+            internal const int MinWidth = 246;
+            private const int ContentWidth = 478;
+            private const int ContentHeight = 316;
+            public bool canResize => false;
+            public bool fillWidth { get; set; } = true;
+            public int widthPixels { get; private set; } = MinWidth;
+            public int heightPixels => ContentHeight / 2 + 8;
+            public TreeNodeRender handler { get; }
+            public TreeNodeRender inner { get; }
+            public RectTransform rectTransform => handler.rectTransform;
+            internal RectTransform Content { get; }
+
+            internal RecipeSection()
+            {
+                handler = TreeNodeRender.Instantiate(this, "Equipment Recipes");
+                handler.image.enabled = false;
+                inner = TreeNodeRender.Instantiate().SetParent(handler);
+                MachineryStyle.SetSliced(inner, MachineryStyle.BevelFrame);
+                inner.image.raycastTarget = false;
+                Content = new GameObject("RecipeGrid", typeof(RectTransform), typeof(VerticalLayoutGroup))
+                    .GetComponent<RectTransform>();
+                Content.SetParent(inner.rectTransform, false);
+                Content.anchorMin = Content.anchorMax = new Vector2(0.5f, 1f);
+                Content.pivot = new Vector2(0.5f, 1f);
+                Content.localScale = new Vector3(0.5f, 0.5f, 1f);
+                Content.anchoredPosition = new Vector2(0f, -4f);
+                Content.sizeDelta = new Vector2(ContentWidth, ContentHeight);
+                var layout = Content.GetComponent<VerticalLayoutGroup>();
+                layout.spacing = 5f;
+                layout.childAlignment = TextAnchor.UpperCenter;
+                layout.childControlWidth = layout.childControlHeight = true;
+                layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+                Validate();
+            }
+
+            public void Validate() => MachineryStyle.Place(inner, 0, 0, widthPixels, heightPixels);
+            public void ResizePixels(int width, int height)
+            {
+                widthPixels = WidthPixelsClamp(width);
+                Validate();
+            }
+            public int WidthPixelsClamp(int width) => Math.Max(MinWidth, width);
+            public int HeightPixelsClamp(int height) => heightPixels;
+            public int XClamp(int x) => 0;
+            public int YClamp(int y) => 0;
+            public bool Attach(PixelElement element) => false;
+            public bool Detach(PixelElement element) => false;
         }
 
         private void BuildRecipeGrid(CustomUIBuilder builder)
@@ -136,25 +171,25 @@ namespace Chemistry
                     var tile = new RecipeTile();
                     recipeTiles[row * RecipeColumns + col] = tile;
                     tile.Button = LabUi.Button(builder, " ", () => SelectAutoRecipe(tile.Recipe),
-                        150f, 104f, true, " ");
+                        150f, 77f, true, " ");
                     if (tile.Button?.Rect == null) continue;
                     if (tile.Button.text != null)
                     {
-                        tile.Button.text.margin = new Vector4(7f, 0f, 7f, 22f);
+                        tile.Button.text.margin = new Vector4(7f, 0f, 7f, 17f);
                         tile.Button.text.fontSize = 14f;
                         tile.Button.text.alignment = TextAlignmentOptions.Bottom;
                         tile.Button.text.overflowMode = TextOverflowModes.Ellipsis;
                         tile.Button.text.richText = false;
                     }
-                    tile.CategoryMark = AddRecipeImage(tile.Button.Rect, "CategoryMark", 75f, 7f, 132f, 2f);
-                    tile.InputIcon = AddRecipeImage(tile.Button.Rect, "InputIcon", 24f, 23f, 23f, 23f);
-                    tile.ReceiverIcon = AddRecipeImage(tile.Button.Rect, "ReceiverIcon", 49f, 23f, 23f, 23f);
-                    Image outputWell = AddRecipeImage(tile.Button.Rect, "OutputWell", 111f, 13f, 45f, 45f);
+                    tile.CategoryMark = AddRecipeImage(tile.Button.Rect, "CategoryMark", 75f, 5f, 132f, 2f);
+                    tile.InputIcon = AddRecipeImage(tile.Button.Rect, "InputIcon", 24f, 16f, 21f, 21f);
+                    tile.ReceiverIcon = AddRecipeImage(tile.Button.Rect, "ReceiverIcon", 49f, 16f, 21f, 21f);
+                    Image outputWell = AddRecipeImage(tile.Button.Rect, "OutputWell", 111f, 10f, 36f, 34f);
                     outputWell.color = new Color(0.05f, 0.05f, 0.08f, 0.65f);
-                    tile.ProductIcon = AddRecipeImage(tile.Button.Rect, "ProductIcon", 111f, 17f, 37f, 37f);
-                    tile.FlowArrow = AddRecipeTileText(tile, "FlowArrow", 75f, 25f, 20f, 20f, 14f, ChemUi.Dim);
-                    tile.ProductFallback = AddRecipeTileText(tile, "ProductFallback", 111f, 18f, 42f, 35f, 12f, ChemUi.Accent);
-                    tile.Ingredients = AddRecipeTileText(tile, "Ingredients", 75f, 82f, 134f, 16f, 10f, ChemUi.Dim);
+                    tile.ProductIcon = AddRecipeImage(tile.Button.Rect, "ProductIcon", 111f, 12f, 30f, 30f);
+                    tile.FlowArrow = AddRecipeTileText(tile, "FlowArrow", 75f, 16f, 20f, 20f, 14f, ChemUi.Dim);
+                    tile.ProductFallback = AddRecipeTileText(tile, "ProductFallback", 111f, 12f, 34f, 30f, 11f, ChemUi.Accent);
+                    tile.Ingredients = AddRecipeTileText(tile, "Ingredients", 75f, 60f, 134f, 14f, 10f, ChemUi.Dim);
                     if (tile.FlowArrow != null) tile.FlowArrow.text = "→";
                 }
                 builder.End();
@@ -300,25 +335,29 @@ namespace Chemistry
             }
         }
 
-        private void RefreshAutoRecipeWindow(bool force = false)
+        private void RefreshAutoRecipes(bool force = false)
         {
-            if (autoRecipeWindow?.IsAlive != true) return;
+            if (recipeSection == null) return;
             if (force)
             {
-                autoRecipeScan?.Dispose();
-                autoRecipeScan = null;
-                pendingRecipes = null;
-                autoRecipeSignature = null;
-                nextAutoRecipeCheck = 0f;
+                ResetRecipeScan();
                 return;
             }
             LabInventoryGrid grid = LabInventoryGrid.OpenGrid;
             if (grid == null) return;
+            if (autoRecipeScan == null && Time.unscaledTime < nextAutoRecipeCheck) return;
+            // 同一帧展开多台仪器也共用预算，未完成的扫描在后续帧继续。
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (recipeBudgetFrame != Time.frameCount)
+            {
+                recipeBudgetFrame = Time.frameCount;
+                recipeBudgetDeadline = now + 0.0015;
+            }
+            if (now >= recipeBudgetDeadline) return;
             try
             {
                 if (autoRecipeScan == null)
                 {
-                    if (Time.unscaledTime < nextAutoRecipeCheck) return;
                     nextAutoRecipeCheck = Time.unscaledTime + 1f;
                     int signature = RecipeInventorySignature(grid);
                     if (signature == autoRecipeSignature) return;
@@ -328,10 +367,8 @@ namespace Chemistry
                     autoRecipeScan = DiscoverAutoRecipes(grid).GetEnumerator();
                 }
 
-                // Unity 的库存物品只能在主线程读取，逐帧限制配方计算的耗时。
-                double deadline = Time.realtimeSinceStartupAsDouble + 0.0015;
                 int steps = 0;
-                do
+                while (steps++ < 256 && Time.realtimeSinceStartupAsDouble < recipeBudgetDeadline)
                 {
                     if (!autoRecipeScan.MoveNext())
                     {
@@ -348,37 +385,22 @@ namespace Chemistry
                         (pendingRecipes[(int)recipe.Category] ??= new List<AutoRecipe>()).Add(recipe);
                     }
                 }
-                while (++steps < 256 && Time.realtimeSinceStartupAsDouble < deadline);
             }
             catch (Exception error)
             {
                 ChemistryMod.Log?.Warning("扫描仪器配方失败：" + error);
-                CloseAutoRecipeWindow();
+                ResetRecipeScan();
+                nextAutoRecipeCheck = Time.unscaledTime + 5f;
             }
         }
 
-        private void CloseAutoRecipeWindow()
+        private void ResetRecipeScan()
         {
-            CustomUIWindow closing = autoRecipeWindow;
-            ClearAutoRecipeState();
-            if (closing?.IsAlive == true) closing.Close();
-        }
-
-        private void ClearAutoRecipeState()
-        {
-            autoRecipeWindow = null;
             autoRecipeScan?.Dispose();
             autoRecipeScan = null;
             pendingRecipes = null;
-            shownRecipes = null;
             autoRecipeSignature = null;
-            recipePage = 0;
-            recipeCategory = RecipeCategory.All;
-            recipeIcons.Clear();
-            Array.Clear(recipeTabs, 0, recipeTabs.Length);
-            Array.Clear(recipeTabHighlights, 0, recipeTabHighlights.Length);
-            Array.Clear(recipeTiles, 0, recipeTiles.Length);
-            recipeStatus = recipePrevious = recipeNext = null;
+            nextAutoRecipeCheck = 0f;
         }
 
         private Sprite GetRecipeIcon(string id)
@@ -697,7 +719,7 @@ namespace Chemistry
                 || !IsRecipeItemAvailable(grid, receiver, recipe.Receiver)
                 || !IsRecipeItemAvailable(grid, battery, recipe.Battery))
             {
-                RefreshAutoRecipeWindow(force: true);
+                RefreshAutoRecipes(force: true);
                 return;
             }
             string blocker = BlockerFor(recipe.Input, recipe.Receiver, recipe.Battery, recipe.Level, recipe.RecoveryTarget);
@@ -706,7 +728,7 @@ namespace Chemistry
                 result = blocker;
                 resultLoad = CurrentLoad;
                 Refresh();
-                RefreshAutoRecipeWindow(force: true);
+                RefreshAutoRecipes(force: true);
                 return;
             }
 
@@ -735,11 +757,11 @@ namespace Chemistry
                 result = blocker;
                 resultLoad = CurrentLoad;
                 Refresh();
-                RefreshAutoRecipeWindow(force: true);
+                RefreshAutoRecipes(force: true);
                 return;
             }
             StartRun();
-            RefreshAutoRecipeWindow(force: true);
+            RefreshAutoRecipes(force: true);
         }
 
         private static bool IsRecipeItemAvailable(LabInventoryGrid grid, GameInventory destination, GameItem item) =>

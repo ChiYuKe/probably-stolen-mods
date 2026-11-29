@@ -108,8 +108,6 @@ namespace Chemistry
             PruneStalePanels();
             LabEquipmentPanel panel = GetOrCreate(item.GetUniqueID(), def, item.name);
             if (panel == null) return;
-            foreach (LabEquipmentPanel other in LivePanels)
-                if (other != panel) other.CloseAutoRecipeWindow();
             if (!panel.running)
             {
                 panel.machine = item;
@@ -120,11 +118,11 @@ namespace Chemistry
             panel.window.Show();
             panel.window.Center();
             float offset = Math.Min(visiblePeers * 36f, 180f);
-            panel.window.rectTransform.anchoredPosition = new Vector2(offset, -12f - offset * 0.5f);
+            panel.window.rectTransform.anchoredPosition += new Vector2(offset, -offset * 0.5f);
             panel.window.FixBounds();
             panel.window.ToFront();
             panel.Refresh();
-            panel.ShowAutoRecipeWindow();
+            panel.RefreshAutoRecipes(force: true);
         }
 
         private static LabEquipmentPanel GetOrCreate(int id, LabEquipmentDef def, string title)
@@ -161,7 +159,7 @@ namespace Chemistry
             {
                 // 读档兜底时面板窗口可能已被场景销毁：只清还活着的物品和窗口。
                 if (!IsPanelAlive(panel)) continue;
-                panel.CloseAutoRecipeWindow();
+                panel.ResetRecipeScan();
                 panel.running = false;
                 foreach (GameInventory area in panel.Areas())
                 {
@@ -258,7 +256,9 @@ namespace Chemistry
             start = new MachineryButton(startLabel, StartRun, 92, 13);
             controls.AddRange(new PixelElement[] { status, progress, start });
             BuildPeakReadout(controls);
-            sections.Add(MachineHelper.Panel(Loc.Pick("配方操作", "Recipe operation"), MachineryStack.Vertical(controls.ToArray()), "control").SetMinWidth(134));
+            MachineryPanel controlsPanel = MachineHelper.Panel(Loc.Pick("配方操作", "Recipe operation"),
+                MachineryStack.Vertical(controls.ToArray()), "control").SetMinWidth(134);
+            sections.Add(controlsPanel);
 
             if (equipment.HasOutput || SupportsBrineSampling)
             {
@@ -279,7 +279,19 @@ namespace Chemistry
                 area.mayInventoryRemoveItemFunc = (_, _) => !running;
                 area.maxSlotRemoveItemFunc = (_, _, _) => running ? 0 : int.MaxValue;
             }
-            window.Attach(new MachineryPanelRow(sections.ToArray()));
+            var row = new MachineryPanelRow(sections.ToArray());
+            RecipeSection recipes = BuildRecipeSection();
+            if (recipes != null)
+            {
+                if (row.widthPixels < RecipeSection.MinWidth)
+                {
+                    controlsPanel.SetMinWidth(controlsPanel.widthPixels + RecipeSection.MinWidth - row.widthPixels);
+                    row.Validate();
+                }
+                recipes.ResizePixels(row.widthPixels, recipes.heightPixels);
+                window.Attach(new MachineryStack(gap: 1).Add(row).Add(recipes));
+            }
+            else window.Attach(row);
             ChemFontFix.Attach(window.handler.gameObject);
         }
 
@@ -501,7 +513,7 @@ namespace Chemistry
             }
             resultLoad = CurrentLoad;
             if (window.IsVisible()) Refresh();
-            RefreshAutoRecipeWindow(force: true);
+            RefreshAutoRecipes(force: true);
         }
 
         private string Operate(LabInventoryGrid grid, GameItem input)
@@ -577,14 +589,14 @@ namespace Chemistry
                 nextIdleRefresh = Time.unscaledTime + 0.1f;
                 Refresh();
             }
-            RefreshAutoRecipeWindow();
+            RefreshAutoRecipes();
         }
 
-        private void OnDisable() => CloseAutoRecipeWindow();
+        private void OnDisable() => ResetRecipeScan();
 
         private void OnDestroy()
         {
-            CloseAutoRecipeWindow();
+            ResetRecipeScan();
             reactionPreview?.Release();
             scanPreview?.Release();
             preview?.Release();
