@@ -97,16 +97,23 @@ namespace Chemistry
             int height = texture.height;
             int lampX = Mathf.FloorToInt(center.x);
             int lampY = height - 1 - Mathf.FloorToInt(center.y);
-            Color32 tint = ready ? new Color32(137, 223, 173, 255) : new Color32(235, 173, 103, 255);
+            const int GlowRadius = 4;
+            Color32 tint = ready ? new Color32(122, 250, 153, 255) : new Color32(255, 172, 83, 255);
+            Color32 core = ready ? new Color32(215, 255, 195, 255) : new Color32(255, 234, 162, 255);
             Color32[] pixels = texture.GetPixels32();
-            for (int y = Mathf.Max(0, lampY - 1); y <= Mathf.Min(height - 1, lampY + 1); y++)
-            for (int x = Mathf.Max(0, lampX - 1); x <= Mathf.Min(width - 1, lampX + 1); x++)
+            for (int y = Mathf.Max(0, lampY - GlowRadius); y <= Mathf.Min(height - 1, lampY + GlowRadius); y++)
+            for (int x = Mathf.Max(0, lampX - GlowRadius); x <= Mathf.Min(width - 1, lampX + GlowRadius); x++)
             {
                 int index = y * width + x;
                 Color32 original = pixels[index];
                 if (original.a == 0) continue;
-                int distance = Mathf.Abs(x - lampX) + Mathf.Abs(y - lampY);
-                Color32 lit = Color32.Lerp(original, tint, distance == 0 ? 0.93f : distance == 1 ? 0.44f : 0.14f);
+                int dx = x - lampX;
+                int dy = y - lampY;
+                int distanceSquared = dx * dx + dy * dy;
+                float falloff = 1f - distanceSquared / (float)(GlowRadius * GlowRadius);
+                if (falloff <= 0f) continue;
+                Color32 lit = distanceSquared == 0 ? core
+                    : Color32.Lerp(original, tint, 0.76f * falloff * falloff);
                 lit.a = original.a;
                 pixels[index] = lit;
             }
