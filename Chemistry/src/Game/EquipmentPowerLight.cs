@@ -8,9 +8,7 @@ namespace Chemistry
 {
     internal static class EquipmentPowerLight
     {
-        private enum State { Off, Low, Ready }
-
-        // 灯心坐标以仪器原图左上角为原点；贴在物品的旋转节点下，随贴图翻转。
+        // 灯心坐标以仪器原图左上角为原点。直接点亮贴图里的像素，沿用游戏的绘制坐标。
         private static readonly Dictionary<string, Vector2> LampCenters = new Dictionary<string, Vector2>
         {
             [ChemistryCatalog.ToolItemId("balance")] = new Vector2(8, 25.5f),
@@ -31,27 +29,53 @@ namespace Chemistry
             [ChemistryCatalog.ToolItemId("autoclave")] = new Vector2(18, 5),
             [ChemistryCatalog.ToolItemId("glovebox")] = new Vector2(55, 30)
         };
-        private static readonly ConditionalWeakTable<GameItemElement, Lamp> Lamps =
-            new ConditionalWeakTable<GameItemElement, Lamp>();
+        private static readonly Dictionary<(Sprite Source, bool Ready), Sprite> LitSprites =
+            new Dictionary<(Sprite, bool), Sprite>();
+        private static readonly ConditionalWeakTable<GameItemElement, AppliedLight> Lights =
+            new ConditionalWeakTable<GameItemElement, AppliedLight>();
+
+        private sealed class AppliedLight
+        {
+            internal Sprite Sprite;
+        }
 
         internal static void Refresh(GameItemElement item)
         {
             if (item.identifier == null || !LampCenters.TryGetValue(item.identifier, out Vector2 center)) return;
             Image background = item.background?.image;
-            if (background == null || background.sprite == null) return;
-            if (!Lamps.TryGetValue(item, out Lamp lamp))
+            if (background == null || !background.enabled || background.sprite == null
+                || !LabEquipmentPanel.TryGetBatteryStatus(item, out bool ready))
             {
-                lamp = new Lamp(background, center);
-                Lamps.Add(item, lamp);
+                Hide(item);
+                return;
             }
-            State state = LabEquipmentPanel.TryGetBatteryStatus(item, out bool ready)
-                ? (ready ? State.Ready : State.Low) : State.Off;
-            lamp.Update(state, background.color.a, background.enabled);
+
+            Sprite source = background.sprite;
+            Lights.TryGetValue(item, out AppliedLight light);
+            if (background.overrideSprite != source && background.overrideSprite != light?.Sprite) return;
+            var key = (source, ready);
+            if (!LitSprites.TryGetValue(key, out Sprite sprite))
+            {
+                sprite = CreateLitSprite(source, center, ready);
+                LitSprites.Add(key, sprite);
+            }
+            if (sprite == null)
+            {
+                Hide(item);
+                return;
+            }
+            if (background.overrideSprite != sprite) background.overrideSprite = sprite;
+            light ??= Lights.GetValue(item, _ => new AppliedLight());
+            light.Sprite = sprite;
         }
 
         internal static void Hide(GameItemElement item)
         {
-            if (Lamps.TryGetValue(item, out Lamp lamp)) lamp.Hide();
+            if (!Lights.TryGetValue(item, out AppliedLight light)) return;
+            Image background = item.background?.image;
+            if (background != null && background.overrideSprite == light.Sprite)
+                background.overrideSprite = null;
+            light.Sprite = null;
         }
 
         [HarmonyPatch(typeof(GameItemElement), nameof(GameItemElement.ToggleBackground))]
@@ -63,66 +87,41 @@ namespace Chemistry
             }
         }
 
-        private sealed class Lamp
+        private static Sprite CreateLitSprite(Sprite source, Vector2 center, bool ready)
         {
-            private readonly Image halo;
-            private readonly Image rim;
-            private readonly Image core;
-            private readonly CanvasGroup visibility;
-            private State? displayedState;
+            Texture2D texture = source.texture;
+            if (texture == null || !texture.isReadable || source.rect.width != texture.width
+                || source.rect.height != texture.height) return null;
 
-            internal Lamp(Image background, Vector2 center)
+            int width = texture.width;
+            int height = texture.height;
+            int lampX = Mathf.FloorToInt(center.x);
+            int lampY = height - 1 - Mathf.FloorToInt(center.y);
+            Color32 tint = ready ? new Color32(137, 223, 173, 255) : new Color32(235, 173, 103, 255);
+            Color32[] pixels = texture.GetPixels32();
+            for (int y = Mathf.Max(0, lampY - 1); y <= Mathf.Min(height - 1, lampY + 1); y++)
+            for (int x = Mathf.Max(0, lampX - 1); x <= Mathf.Min(width - 1, lampX + 1); x++)
             {
-                var node = new GameObject("Equipment Power Light", typeof(RectTransform), typeof(CanvasGroup));
-                var rect = (RectTransform)node.transform;
-                rect.SetParent(background.rectTransform, false);
-                Vector2 size = background.sprite.rect.size;
-                rect.anchorMin = rect.anchorMax = new Vector2(center.x / size.x, 1f - center.y / size.y);
-                rect.anchoredPosition = Vector2.zero;
-                rect.sizeDelta = Vector2.zero;
-                visibility = node.GetComponent<CanvasGroup>();
-                visibility.blocksRaycasts = false;
-                halo = AddSquare(rect, 7f);
-                rim = AddSquare(rect, 4.5f);
-                core = AddSquare(rect, 2.5f);
+                int index = y * width + x;
+                Color32 original = pixels[index];
+                if (original.a == 0) continue;
+                int distance = Mathf.Abs(x - lampX) + Mathf.Abs(y - lampY);
+                Color32 lit = Color32.Lerp(original, tint, distance == 0 ? 0.93f : distance == 1 ? 0.44f : 0.14f);
+                lit.a = original.a;
+                pixels[index] = lit;
             }
 
-            internal void Update(State state, float opacity, bool visible)
+            var litTexture = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
-                if (visibility.gameObject.activeSelf != visible) visibility.gameObject.SetActive(visible);
-                if (!visible) return;
-                if (visibility.alpha != opacity) visibility.alpha = opacity;
-                if (displayedState == state) return;
-                displayedState = state;
-                bool lit = state != State.Off;
-                halo.enabled = lit;
-                Color32 glow = state == State.Ready ? new Color32(96, 243, 135, 255) : new Color32(255, 162, 70, 255);
-                halo.color = new Color32(glow.r, glow.g, glow.b, 55);
-                rim.color = lit ? new Color32(glow.r, glow.g, glow.b, 190) : new Color32(31, 34, 36, 255);
-                core.color = state switch
-                {
-                    State.Ready => new Color32(204, 255, 170, 255),
-                    State.Low => new Color32(255, 224, 142, 255),
-                    _ => new Color32(68, 73, 75, 255)
-                };
-            }
-
-            internal void Hide()
-            {
-                if (visibility != null && visibility.gameObject.activeSelf)
-                    visibility.gameObject.SetActive(false);
-            }
-
-            private static Image AddSquare(RectTransform parent, float size)
-            {
-                var node = new GameObject("Lamp pixel", typeof(RectTransform), typeof(Image));
-                var rect = (RectTransform)node.transform;
-                rect.SetParent(parent, false);
-                rect.sizeDelta = new Vector2(size, size);
-                Image image = node.GetComponent<Image>();
-                image.raycastTarget = false;
-                return image;
-            }
+                name = texture.name + (ready ? "_power_ready" : "_power_low"),
+                filterMode = texture.filterMode,
+                wrapMode = texture.wrapMode
+            };
+            litTexture.SetPixels32(pixels);
+            // 物品命中检测会读取纹理透明度。
+            litTexture.Apply();
+            Vector2 pivot = new Vector2(source.pivot.x / width, source.pivot.y / height);
+            return Sprite.Create(litTexture, source.rect, pivot, source.pixelsPerUnit, 0, SpriteMeshType.Tight, source.border);
         }
     }
 }
