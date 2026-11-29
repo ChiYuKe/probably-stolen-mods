@@ -136,6 +136,10 @@ namespace Chemistry
 
         private sealed class StorageInventory : GameGridScrollableInventory
         {
+            private readonly List<GameItem> restoreItems = new List<GameItem>();
+            private bool fastRestorePlacement;
+            private int fastRestorePosition;
+
             public StorageInventory(int totalSubRows = -1) : base(SlotColumns * 2, VisibleSlotRows * 2,
                 totalSubRows < 0 ? StorageSlotRows * 2 : totalSubRows, scrollOverflow: 1f)
             {
@@ -165,6 +169,156 @@ namespace Chemistry
                         element.background.eventHandler.mouseScrollFunc.Remove(ScrollFromItem);
                     }
                 };
+                onSlotAddItemEndFunc += (item, _, _) =>
+                {
+                    if (fastRestorePlacement)
+                    {
+                        restoreItems.Add(item);
+                    }
+                };
+                onSlotRemoveItemEndFunc += (item, _, _) =>
+                {
+                    if (fastRestorePlacement)
+                    {
+                        restoreItems.Remove(item);
+                    }
+                };
+            }
+
+            public void BeginFastRestorePlacement()
+            {
+                restoreItems.Clear();
+                restoreItems.AddRange(childItems);
+                fastRestorePosition = 0;
+                fastRestorePlacement = true;
+            }
+
+            public void EndFastRestorePlacement()
+            {
+                fastRestorePlacement = false;
+                restoreItems.Clear();
+            }
+
+            public override SlotMarker TryFindOneValidInventorySlot(GameItem item)
+            {
+                // 仓库存档不保留格子坐标；恢复时从上次成功位置继续找，避免每件物品都从左上角全量重扫。
+                return fastRestorePlacement ? TryFindRestoreSlot(item) : base.TryFindOneValidInventorySlot(item);
+            }
+
+            private SlotMarker TryFindRestoreSlot(GameItem item)
+            {
+                int amount = item.MaxNumRemove();
+                if (amount < 1)
+                {
+                    return null;
+                }
+
+                var marker = new SlotMarker
+                {
+                    item = item,
+                    inventory = this,
+                    itemGridShape = item.modifiedShape,
+                };
+                foreach (GameItem existing in restoreItems)
+                {
+                    if (item == existing)
+                    {
+                        continue;
+                    }
+
+                    Func<GameItem, GameInventory, SlotMarker, GameItem, bool> itemPassthrough = existing.slotSearchPassthroughForItemFunc;
+                    if (itemPassthrough == null || !itemPassthrough(item, this, marker, existing))
+                    {
+                        Func<GameItem, GameInventory, SlotMarker, GameItem, bool> inventoryPassthrough = base.slotSearchPassthroughForItemFunc;
+                        if (inventoryPassthrough == null || !inventoryPassthrough(item, this, marker, existing))
+                        {
+                            continue;
+                        }
+                    }
+
+                    SlotMarker nested = existing.TryFindOneValidInventorySlot(item);
+                    if (nested != null)
+                    {
+                        return nested;
+                    }
+                }
+
+                foreach (GameItem existing in restoreItems)
+                {
+                    if (item == existing || !item.MayStack(existing))
+                    {
+                        continue;
+                    }
+
+                    marker.targetItem = existing;
+                    marker.numTransfer = Math.Min(amount, existing.MaxNumAdd(marker));
+                    if (marker.numTransfer < 1)
+                    {
+                        continue;
+                    }
+
+                    int inventoryPriority = base.slotPriorityFunc?.Invoke(item, this, marker) ?? 0;
+                    int itemPriority = item.slotPriorityFunc?.Invoke(item, this, marker) ?? 0;
+                    marker.priority = Math.Max(inventoryPriority, itemPriority);
+                    return marker;
+                }
+
+                if (!MayHaveValidInventorySlot(item))
+                {
+                    return null;
+                }
+
+                int width = this.width;
+                int height = this.height;
+                int total = width * height;
+                if (width <= 0 || height <= 0 || total <= 0)
+                {
+                    return null;
+                }
+
+                int start = fastRestorePosition % total;
+                var shape = new GridShapeBuilder(item.modifiedShape);
+                for (int flip = 0; flip < 2; flip++)
+                {
+                    for (int rotation = 0; rotation < 4; rotation++)
+                    {
+                        for (int offset = 0; offset < total; offset++)
+                        {
+                            int position = (start + offset) % total;
+                            int x = position % width;
+                            int y = position / width;
+                            shape.SetTransform(x, y, flip != 0, 4 - rotation);
+                            SlotMarker slot = base.TryInventorySlot(item, amount, Vector2.negativeInfinity, shape, null);
+                            if (slot == null || slot.numTransfer < 1)
+                            {
+                                continue;
+                            }
+
+                            RememberRestorePosition(slot);
+                            return slot;
+                        }
+                    }
+                }
+
+                // 保留原版完整搜索作为边缘形状或极端布局的兜底。
+                SlotMarker fallback = base.TryFindOneValidInventorySlot(item);
+                if (fallback != null)
+                {
+                    RememberRestorePosition(fallback);
+                }
+                return fallback;
+            }
+
+            private void RememberRestorePosition(SlotMarker slot)
+            {
+                int nextX = slot.itemGridShape.minX + slot.itemGridShape.globalWidth;
+                int nextY = slot.itemGridShape.minY;
+                if (nextX >= width)
+                {
+                    nextX = 0;
+                    nextY += slot.itemGridShape.globalHeight;
+                }
+                fastRestorePosition = Math.Max(0, nextY * width + nextX);
             }
 
             public override SlotMarker TryInventorySlot(GameItem item, int requestedNum,
@@ -239,7 +393,7 @@ namespace Chemistry
                 IndustrialFactory.Restore(view, layouts.Factory, owners);
                 view.RestoreProductionMachineIds();
                 view.RestoreEquipmentContents(equipmentRecords, owners);
-                view.ApplyStorage(matchPowerCharge: LabStorage.EquipmentLayout.Length > 0);
+                view.ApplyStorage(matchPowerCharge: LabStorage.EquipmentLayout.Length > 0, fastRestorePlacement: true);
                 view.BuildWarehousePages();
                 view.RestorePortableRefiners(equipmentRecords);
                 IndustrialFactory.BindLegacyFrame();
@@ -1054,6 +1208,7 @@ namespace Chemistry
             {
                 return;
             }
+            grid.BeginFastRestorePlacement();
             applying = true;
             try
             {
@@ -1091,6 +1246,7 @@ namespace Chemistry
             finally
             {
                 applying = false;
+                grid.EndFastRestorePlacement();
             }
         }
 
@@ -1542,8 +1698,12 @@ namespace Chemistry
             }
         }
 
-        private void ApplyStorage(bool matchPowerCharge = false)
+        private void ApplyStorage(bool matchPowerCharge = false, bool fastRestorePlacement = false)
         {
+            if (fastRestorePlacement)
+            {
+                inventory.BeginFastRestorePlacement();
+            }
             applying = true;
             try
             {
@@ -1610,6 +1770,10 @@ namespace Chemistry
             finally
             {
                 applying = false;
+                if (fastRestorePlacement)
+                {
+                    inventory.EndFastRestorePlacement();
+                }
             }
         }
 
