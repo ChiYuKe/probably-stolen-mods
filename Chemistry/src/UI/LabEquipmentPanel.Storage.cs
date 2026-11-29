@@ -50,6 +50,41 @@ namespace Chemistry
             return true;
         }
 
+        /// <summary>允许把电池直接放到实验室储物格里的仪器图标上。</summary>
+        internal static bool TryGetDirectBatterySlot(GameItem machine, GameItem item, bool create,
+            out GameSlotInventory slot)
+        {
+            slot = null;
+            if (machine == null || item == null || !IsEquipment(machine.identifier)
+                || !item.IsTag("power_source_item"))
+                return false;
+
+            LabEquipmentDef def = LabEquipmentData.Find(machine.identifier.Substring(
+                (ChemistryCatalog.ItemPrefix + "tool_").Length));
+            if (def == null || def.PowerKj <= 0) return false;
+
+            LabInventoryGrid grid = LabInventoryGrid.OpenGrid;
+            if (grid == null || !grid.IsStoredItem(machine) || IndustrialFactory.UsesMachine(machine)
+                || !GeneralHelper.IsItemOwned(item))
+                return false;
+
+            if (machine.uniqueId > 0 && Panels.TryGetValue(machine.uniqueId, out LabEquipmentPanel existing)
+                && IsPanelAlive(existing) && existing.equipment == def)
+            {
+                if (!existing.running) existing.machine = machine;
+                slot = existing.battery;
+                return slot?.MayHaveValidInventorySlot(item) == true;
+            }
+
+            if (!create) return true;
+
+            LabEquipmentPanel panel = GetOrCreate(machine.GetUniqueID(), def, machine.name);
+            if (panel == null || panel.battery == null) return false;
+            if (!panel.running) panel.machine = machine;
+            slot = panel.battery;
+            return slot.MayHaveValidInventorySlot(item);
+        }
+
         internal static void CaptureSlot(List<string> records, string equipment, int machineId, int slot, GameInventory inventory)
         {
             foreach (GameItem item in inventory.childItems)
